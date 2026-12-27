@@ -39,6 +39,7 @@ public class SmsReceiver extends BroadcastReceiver {
         }
 
         String sender = messages[0].getOriginatingAddress();
+        SimUtils.SimInfo simInfo = SimUtils.resolveSimFromSmsIntent(context, intent);
         StringBuilder body = new StringBuilder();
         for (SmsMessage message : messages) {
             String messagePart = message.getMessageBody();
@@ -54,6 +55,12 @@ public class SmsReceiver extends BroadcastReceiver {
             .append(context.getString(R.string.sender_label))
             .append("：")
             .append(sender == null ? context.getString(R.string.unknown_sender) : sender);
+        if (simInfo.slotIndex >= 0 || SettingsStore.isDualSimRoutingEnabled(context)) {
+            smsText.append("\n")
+                    .append(context.getString(R.string.sim_label))
+                    .append("：")
+                    .append(SimUtils.formatSimLabel(context, simInfo));
+        }
         if (SettingsStore.isExtraTimezoneEnabled(context)) {
             String timezoneId = SettingsStore.getExtraTimezone(context);
             timeFormat.setTimeZone(TimeZone.getTimeZone(timezoneId));
@@ -82,13 +89,14 @@ public class SmsReceiver extends BroadcastReceiver {
         PendingResult pendingResult = goAsync();
         Context appContext = context.getApplicationContext();
         String finalSmsText = smsText.toString();
+        int slotIndex = simInfo.slotIndex;
         try {
             executor.execute(() -> {
                 try {
-                    String token = SettingsStore.getToken(appContext);
-                    String chatId = SettingsStore.getChatId(appContext);
-                    if (!token.isEmpty() && !chatId.isEmpty()) {
-                        TelegramClient.sendMessage(token, chatId, finalSmsText);
+                    SettingsStore.TargetConfig target =
+                            SettingsStore.resolveTargetForSlot(appContext, slotIndex);
+                    if (!target.token.isEmpty() && !target.chatId.isEmpty()) {
+                        TelegramClient.sendMessage(target.token, target.chatId, finalSmsText);
                     }
                 } catch (Exception exception) {
                     Log.e("SmsForwarder", "Could not forward received SMS");

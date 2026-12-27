@@ -126,9 +126,9 @@ public class BatteryCheckJobService extends JobService {
         runningTask = executor.submit(() -> {
             boolean needsReschedule = false;
             try {
-                String token = SettingsStore.getToken(this);
-                String chatId = SettingsStore.getChatId(this);
-                if (token.isEmpty() || chatId.isEmpty()) {
+                java.util.List<SettingsStore.TargetConfig> targets =
+                        SettingsStore.getConfiguredTargets(this);
+                if (targets.isEmpty()) {
                     return;
                 }
 
@@ -136,7 +136,13 @@ public class BatteryCheckJobService extends JobService {
                         ? getString(R.string.low_battery_critical_alert_message, percent)
                         : getString(R.string.low_battery_alert_message, percent, threshold);
 
-                if (sendWithRetries(token, chatId, message)) {
+                boolean anySent = false;
+                for (SettingsStore.TargetConfig target : targets) {
+                    if (sendWithRetries(target.token, target.chatId, message)) {
+                        anySent = true;
+                    }
+                }
+                if (anySent) {
                     SettingsStore.setLowBatteryAlertSent(this, true);
                     if (sendCritical) {
                         SettingsStore.setLowBatteryCriticalSent(this, true);

@@ -43,6 +43,142 @@ public final class SettingsStore {
                 .getString("chat_id", ""));
     }
 
+    public static void setDualSimRoutingEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("dual_sim_routing_enabled", enabled)
+                .apply();
+    }
+
+    public static boolean isDualSimRoutingEnabled(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("dual_sim_routing_enabled", false);
+    }
+
+    public static void setSim2UseSim1Token(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("sim2_use_sim1_token", enabled)
+                .apply();
+    }
+
+    public static boolean isSim2UseSim1Token(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("sim2_use_sim1_token", false);
+    }
+
+    public static void saveSimTarget(
+            Context context, int slotIndex, String token, String chatId) throws Exception {
+        if (slotIndex < 0 || slotIndex > 1) {
+            throw new IllegalArgumentException("Invalid SIM slot");
+        }
+        String cleanToken = token == null ? "" : token.trim();
+        String cleanChatId = chatId == null ? "" : chatId.trim();
+        if (!cleanToken.isEmpty() && !TelegramClient.isValidToken(cleanToken)) {
+            throw new IllegalArgumentException("Invalid Bot Token");
+        }
+        if (!cleanChatId.isEmpty() && !TelegramClient.isValidChatId(cleanChatId)) {
+            throw new IllegalArgumentException("Invalid Chat ID");
+        }
+
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = preferences.edit();
+        if (cleanToken.isEmpty()) {
+            editor.remove(simTokenKey(slotIndex));
+        } else {
+            editor.putString(simTokenKey(slotIndex), encrypt(cleanToken));
+        }
+        if (cleanChatId.isEmpty()) {
+            editor.remove(simChatIdKey(slotIndex));
+        } else {
+            editor.putString(simChatIdKey(slotIndex), encrypt(cleanChatId));
+        }
+        editor.apply();
+    }
+
+    public static String getSimToken(Context context, int slotIndex) throws Exception {
+        if (slotIndex < 0 || slotIndex > 1) {
+            return "";
+        }
+        return decrypt(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(simTokenKey(slotIndex), ""));
+    }
+
+    public static String getSimChatId(Context context, int slotIndex) throws Exception {
+        if (slotIndex < 0 || slotIndex > 1) {
+            return "";
+        }
+        return decrypt(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(simChatIdKey(slotIndex), ""));
+    }
+
+    public static String getEffectiveSimToken(Context context, int slotIndex) throws Exception {
+        if (slotIndex == 1 && isSim2UseSim1Token(context)) {
+            return getSimToken(context, 0);
+        }
+        return getSimToken(context, slotIndex);
+    }
+
+    public static TargetConfig resolveTargetForSlot(Context context, int slotIndex) throws Exception {
+        if (isDualSimRoutingEnabled(context)) {
+            if (slotIndex == 0 || slotIndex == 1) {
+                return new TargetConfig(
+                        getEffectiveSimToken(context, slotIndex),
+                        getSimChatId(context, slotIndex));
+            }
+            return new TargetConfig("", "");
+        }
+        return new TargetConfig(getToken(context), getChatId(context));
+    }
+
+    public static java.util.List<TargetConfig> getConfiguredTargets(Context context) throws Exception {
+        java.util.List<TargetConfig> targets = new java.util.ArrayList<>();
+        if (isDualSimRoutingEnabled(context)) {
+            for (int slot = 0; slot < 2; slot++) {
+                String token = getEffectiveSimToken(context, slot);
+                String chatId = getSimChatId(context, slot);
+                if (!token.isEmpty() && !chatId.isEmpty() && !containsTarget(targets, token, chatId)) {
+                    targets.add(new TargetConfig(token, chatId));
+                }
+            }
+            return targets;
+        }
+        String token = getToken(context);
+        String chatId = getChatId(context);
+        if (!token.isEmpty() && !chatId.isEmpty()) {
+            targets.add(new TargetConfig(token, chatId));
+        }
+        return targets;
+    }
+
+    private static boolean containsTarget(
+            java.util.List<TargetConfig> targets, String token, String chatId) {
+        for (TargetConfig target : targets) {
+            if (target.token.equals(token) && target.chatId.equals(chatId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String simTokenKey(int slotIndex) {
+        return "sim_" + slotIndex + "_token";
+    }
+
+    private static String simChatIdKey(int slotIndex) {
+        return "sim_" + slotIndex + "_chat_id";
+    }
+
+    public static final class TargetConfig {
+        public final String token;
+        public final String chatId;
+
+        public TargetConfig(String token, String chatId) {
+            this.token = token;
+            this.chatId = chatId;
+        }
+    }
+
     public static void setForwardingEnabled(Context context, boolean enabled) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()

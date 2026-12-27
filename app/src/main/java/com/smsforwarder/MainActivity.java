@@ -61,6 +61,12 @@ public class MainActivity extends Activity {
     private TextView timezoneCityView;
     private TextView timezoneOffsetPill;
     private TextView timezoneDetailView;
+    private View telegramCard;
+    private final TextView[] simTitleViews = new TextView[2];
+    private final TextView[] simResetButtons = new TextView[2];
+    private final EditText[] simTokenInputs = new EditText[2];
+    private final EditText[] simChatIdInputs = new EditText[2];
+    private Switch sim2SameTokenSwitch;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,7 +77,11 @@ public class MainActivity extends Activity {
 
         rootContent.addView(buildHeaderSection());
         rootContent.addView(buildForwardingCard());
-        rootContent.addView(buildTelegramCard());
+        telegramCard = buildTelegramCard();
+        telegramCard.setVisibility(
+                SettingsStore.isDualSimRoutingEnabled(this) ? View.GONE : View.VISIBLE);
+        rootContent.addView(telegramCard);
+        rootContent.addView(buildDualSimCard());
         rootContent.addView(buildTimezoneCard());
         rootContent.addView(buildBatteryCard());
 
@@ -83,12 +93,15 @@ public class MainActivity extends Activity {
             if (!savedChatId.isEmpty()) {
                 chatIdInput.setHint(getString(R.string.chat_id_saved_hint, maskChatId(savedChatId)));
             }
+            refreshSimHints(0);
+            refreshSimHints(1);
         } catch (Exception exception) {
             setStatusMessage(R.string.status_config_read_error, BannerStyle.ERROR);
         }
 
         updateForwardingUi();
         updateBatteryBadge();
+        refreshSimSlotLabels();
 
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
@@ -247,6 +260,150 @@ public class MainActivity extends Activity {
         card.addView(testButton, testParams);
 
         return card;
+    }
+
+    private View buildDualSimCard() {
+        LinearLayout card = createCardContainer();
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout titleColumn = new LinearLayout(this);
+        titleColumn.setOrientation(LinearLayout.VERTICAL);
+        titleColumn.addView(createSectionTitle(R.string.dual_sim_section_title));
+
+        TextView description = new TextView(this);
+        description.setText(R.string.dual_sim_description);
+        description.setTextSize(12.5f);
+        description.setTextColor(getColor(R.color.text_secondary));
+        LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        descParams.topMargin = dp(2);
+        titleColumn.addView(description, descParams);
+
+        LinearLayout.LayoutParams titleColParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleColParams.setMarginEnd(dp(12));
+        headerRow.addView(titleColumn, titleColParams);
+
+        boolean enabled = SettingsStore.isDualSimRoutingEnabled(this);
+        Switch dualSimSwitch = createStyledSwitch(0, enabled);
+        headerRow.addView(dualSimSwitch);
+        card.addView(headerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout detailsContainer = new LinearLayout(this);
+        detailsContainer.setOrientation(LinearLayout.VERTICAL);
+        detailsContainer.setVisibility(enabled ? View.VISIBLE : View.GONE);
+
+        detailsContainer.addView(buildSimSlotSection(0));
+        View divider = new View(this);
+        divider.setBackgroundColor(getColor(R.color.divider));
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        dividerParams.topMargin = dp(16);
+        dividerParams.bottomMargin = dp(4);
+        detailsContainer.addView(divider, dividerParams);
+        detailsContainer.addView(buildSimSlotSection(1));
+
+        card.addView(detailsContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dualSimSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            SettingsStore.setDualSimRoutingEnabled(this, isChecked);
+            detailsContainer.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            if (telegramCard != null) {
+                telegramCard.setVisibility(isChecked ? View.GONE : View.VISIBLE);
+            }
+            if (isChecked) {
+                if (!SimUtils.hasReadPhoneStatePermission(this)) {
+                    requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE}, 102);
+                } else {
+                    refreshSimSlotLabels();
+                }
+            }
+        });
+
+        return card;
+    }
+
+    private View buildSimSlotSection(int slotIndex) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sectionParams.topMargin = dp(12);
+        section.setLayoutParams(sectionParams);
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView simTitle = new TextView(this);
+        simTitle.setTextSize(14f);
+        simTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        simTitle.setTextColor(getColor(R.color.brand_on_soft));
+        simTitleViews[slotIndex] = simTitle;
+        headerRow.addView(simTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView resetButton = new TextView(this);
+        resetButton.setText(R.string.sim_reset_default);
+        resetButton.setTextSize(12.5f);
+        resetButton.setTextColor(getColor(R.color.danger_text));
+        resetButton.setPadding(dp(8), dp(4), dp(4), dp(4));
+        resetButton.setOnClickListener(view -> resetSimSettings(slotIndex));
+        simResetButtons[slotIndex] = resetButton;
+        headerRow.addView(resetButton);
+
+        section.addView(headerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout tokenContainer = new LinearLayout(this);
+        tokenContainer.setOrientation(LinearLayout.VERTICAL);
+        tokenContainer.addView(createFieldLabel(R.string.bot_token_label, dp(8)));
+        EditText simToken = createStyledInput(
+                R.string.bot_token_hint,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        simTokenInputs[slotIndex] = simToken;
+        tokenContainer.addView(simToken, createInputLayoutParams());
+
+        if (slotIndex == 1) {
+            boolean useSim1Token = SettingsStore.isSim2UseSim1Token(this);
+            sim2SameTokenSwitch = createStyledSwitch(R.string.sim2_use_sim1_token, useSim1Token);
+            LinearLayout.LayoutParams sameTokenParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sameTokenParams.topMargin = dp(8);
+            section.addView(sim2SameTokenSwitch, sameTokenParams);
+            tokenContainer.setVisibility(useSim1Token ? View.GONE : View.VISIBLE);
+            sim2SameTokenSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                SettingsStore.setSim2UseSim1Token(this, isChecked);
+                tokenContainer.setVisibility(isChecked ? View.GONE : View.VISIBLE);
+            });
+        }
+
+        section.addView(tokenContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        section.addView(createFieldLabel(R.string.chat_id_label, dp(10)));
+        EditText simChatId = createStyledInput(
+                R.string.chat_id_hint,
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        simChatIdInputs[slotIndex] = simChatId;
+        section.addView(simChatId, createInputLayoutParams());
+
+        Button simTestButton = createActionButton();
+        simTestButton.setText(getString(R.string.sim_save_test, slotIndex + 1));
+        simTestButton.setBackgroundResource(R.drawable.bg_btn_secondary);
+        simTestButton.setTextColor(getColor(R.color.brand_on_soft));
+        simTestButton.setOnClickListener(view -> sendSimTestMessage(slotIndex));
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        btnParams.topMargin = dp(12);
+        section.addView(simTestButton, btnParams);
+
+        return section;
     }
 
     private View buildTimezoneCard() {
@@ -653,6 +810,7 @@ public class MainActivity extends Activity {
         updateForwardingUi();
         updateBatteryBadge();
         refreshTimezoneCard();
+        refreshSimSlotLabels();
     }
 
     @Override
@@ -705,21 +863,24 @@ public class MainActivity extends Activity {
             return;
         }
 
-        try {
-            if (SettingsStore.getToken(this).isEmpty() || SettingsStore.getChatId(this).isEmpty()) {
-                setStatusMessage(R.string.status_config_missing, BannerStyle.ERROR);
-                return;
-            }
-        } catch (Exception exception) {
-            setStatusMessage(R.string.status_config_read_error, BannerStyle.ERROR);
+        if (!hasTelegramSettings()) {
+            setStatusMessage(R.string.status_config_missing, BannerStyle.ERROR);
             return;
         }
 
+        List<String> neededPermissions = new ArrayList<>();
         if (checkSelfPermission(Manifest.permission.RECEIVE_SMS)
-                == PackageManager.PERMISSION_GRANTED) {
+                != PackageManager.PERMISSION_GRANTED) {
+            neededPermissions.add(Manifest.permission.RECEIVE_SMS);
+        }
+        if (SettingsStore.isDualSimRoutingEnabled(this)
+                && !SimUtils.hasReadPhoneStatePermission(this)) {
+            neededPermissions.add(Manifest.permission.READ_PHONE_STATE);
+        }
+        if (neededPermissions.isEmpty()) {
             enableForwarding();
         } else {
-            requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, 100);
+            requestPermissions(neededPermissions.toArray(new String[0]), 100);
         }
     }
 
@@ -733,17 +894,27 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 100) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            boolean smsGranted = checkSelfPermission(Manifest.permission.RECEIVE_SMS)
+                    == PackageManager.PERMISSION_GRANTED;
+            if (smsGranted) {
                 enableForwarding();
+                refreshSimSlotLabels();
             } else {
                 setStatusMessage(R.string.status_sms_permission_denied, BannerStyle.ERROR);
+            }
+        } else if (requestCode == 102) {
+            if (SimUtils.hasReadPhoneStatePermission(this)) {
+                refreshSimSlotLabels();
+            } else {
+                refreshSimSlotLabels();
+                setStatusMessage(R.string.status_phone_permission_denied, BannerStyle.INFO);
             }
         }
     }
 
     private boolean hasTelegramSettings() {
         try {
-            return !SettingsStore.getToken(this).isEmpty() && !SettingsStore.getChatId(this).isEmpty();
+            return !SettingsStore.getConfiguredTargets(this).isEmpty();
         } catch (Exception exception) {
             return false;
         }
@@ -825,6 +996,148 @@ public class MainActivity extends Activity {
             try {
                 sent = TelegramClient.sendMessage(
                         tokenToSend, chatIdToSend, getString(R.string.test_message));
+            } catch (Exception ignored) {
+                sent = false;
+            }
+            boolean finalSent = sent;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    setStatusMessage(
+                            finalSent ? R.string.status_test_sent : R.string.status_test_failed,
+                            finalSent ? BannerStyle.SUCCESS : BannerStyle.ERROR);
+                }
+            });
+        });
+    }
+
+    private void refreshSimSlotLabels() {
+        boolean hasPermission = SimUtils.hasReadPhoneStatePermission(this);
+        List<SimUtils.SimInfo> activeSims = SimUtils.getActiveSims(this);
+        for (int slot = 0; slot < 2; slot++) {
+            TextView titleView = simTitleViews[slot];
+            if (titleView == null) {
+                continue;
+            }
+            if (!hasPermission) {
+                titleView.setText(getString(R.string.sim_slot_permission_needed, slot + 1));
+                continue;
+            }
+            String carrierName = "";
+            for (SimUtils.SimInfo sim : activeSims) {
+                if (sim.slotIndex == slot) {
+                    carrierName = sim.displayName;
+                    break;
+                }
+            }
+            if (!carrierName.isEmpty()) {
+                titleView.setText(getString(R.string.sim_slot_detected, slot + 1, carrierName));
+            } else {
+                titleView.setText(getString(R.string.sim_slot_not_detected, slot + 1));
+            }
+        }
+    }
+
+    private void refreshSimHints(int slotIndex) {
+        try {
+            String savedToken = SettingsStore.getSimToken(this, slotIndex);
+            String savedChatId = SettingsStore.getSimChatId(this, slotIndex);
+            if (simTokenInputs[slotIndex] != null) {
+                simTokenInputs[slotIndex].setHint(savedToken.isEmpty()
+                        ? getString(R.string.bot_token_hint)
+                        : getString(R.string.bot_token_saved_hint));
+            }
+            if (simChatIdInputs[slotIndex] != null) {
+                simChatIdInputs[slotIndex].setHint(savedChatId.isEmpty()
+                        ? getString(R.string.chat_id_hint)
+                        : getString(R.string.chat_id_saved_hint, maskChatId(savedChatId)));
+            }
+            if (simResetButtons[slotIndex] != null) {
+                boolean hasOverride = !savedToken.isEmpty() || !savedChatId.isEmpty();
+                simResetButtons[slotIndex].setVisibility(hasOverride ? View.VISIBLE : View.GONE);
+            }
+        } catch (Exception ignored) {
+            // Keep default hints if encrypted settings cannot be read.
+        }
+    }
+
+    private void resetSimSettings(int slotIndex) {
+        try {
+            SettingsStore.saveSimTarget(this, slotIndex, "", "");
+            if (simTokenInputs[slotIndex] != null) {
+                simTokenInputs[slotIndex].setText("");
+            }
+            if (simChatIdInputs[slotIndex] != null) {
+                simChatIdInputs[slotIndex].setText("");
+            }
+            refreshSimHints(slotIndex);
+            setStatusMessage(getString(R.string.sim_reset_done, slotIndex + 1), BannerStyle.INFO);
+        } catch (Exception exception) {
+            setStatusMessage(R.string.status_config_save_error, BannerStyle.ERROR);
+        }
+    }
+
+    private void sendSimTestMessage(int slotIndex) {
+        String enteredToken = simTokenInputs[slotIndex].getText().toString().trim();
+        String enteredChatId = simChatIdInputs[slotIndex].getText().toString().trim();
+
+        String savedSimToken;
+        String savedSimChatId;
+        try {
+            savedSimToken = SettingsStore.getSimToken(this, slotIndex);
+            savedSimChatId = SettingsStore.getSimChatId(this, slotIndex);
+        } catch (Exception exception) {
+            setStatusMessage(R.string.status_config_read_error, BannerStyle.ERROR);
+            return;
+        }
+
+        String token;
+        boolean usingSharedSim1Token = slotIndex == 1 && SettingsStore.isSim2UseSim1Token(this);
+        if (usingSharedSim1Token) {
+            try {
+                token = SettingsStore.getSimToken(this, 0);
+            } catch (Exception exception) {
+                setStatusMessage(R.string.status_config_read_error, BannerStyle.ERROR);
+                return;
+            }
+            if (token.isEmpty()) {
+                setStatusMessage(R.string.sim1_token_missing, BannerStyle.ERROR);
+                return;
+            }
+        } else {
+            token = enteredToken.isEmpty() ? savedSimToken : enteredToken;
+        }
+        String chatId = enteredChatId.isEmpty() ? savedSimChatId : enteredChatId;
+
+        if (token.isEmpty() || chatId.isEmpty()) {
+            setStatusMessage(R.string.status_config_missing, BannerStyle.ERROR);
+            return;
+        }
+        if (!TelegramClient.isValidToken(token)) {
+            setStatusMessage(R.string.status_invalid_token, BannerStyle.ERROR);
+            return;
+        }
+        if (!TelegramClient.isValidChatId(chatId)) {
+            setStatusMessage(R.string.status_invalid_chat_id, BannerStyle.ERROR);
+            return;
+        }
+
+        try {
+            String tokenToSave = usingSharedSim1Token ? savedSimToken : token;
+            SettingsStore.saveSimTarget(this, slotIndex, tokenToSave, chatId);
+            simTokenInputs[slotIndex].setText("");
+            simChatIdInputs[slotIndex].setText("");
+            refreshSimHints(slotIndex);
+        } catch (Exception exception) {
+            setStatusMessage(R.string.status_config_save_error, BannerStyle.ERROR);
+            return;
+        }
+
+        setStatusMessage(R.string.status_test_sending, BannerStyle.INFO);
+        String testText = getString(R.string.sim_test_message, slotIndex + 1);
+        executor.execute(() -> {
+            boolean sent = false;
+            try {
+                sent = TelegramClient.sendMessage(token, chatId, testText);
             } catch (Exception ignored) {
                 sent = false;
             }
