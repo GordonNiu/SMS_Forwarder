@@ -1,0 +1,4 @@
+- Added Dual SIM Routing: configure independent Bot Token and Chat ID for SIM 1 and SIM 2
+- Added an option for SIM 2 to share SIM 1's Bot Token
+- Included the receiving SIM slot and carrier name in forwarded SMS messages
+- Updated low-battery alerts in Dual SIM mode to notify all configured SIM targets (deduplicated)
